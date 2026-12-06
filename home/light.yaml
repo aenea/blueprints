@@ -8,6 +8,7 @@
 # - guest_mode: Option to allow the automation to trigger when guest mode is on.
 # - home_occupancy: Option to trigger the automation based on home occupancy.
 # - quiet_mode: Option to allow the automation to trigger when quiet mode is on.
+# - night_only: Option to let the sensor turn the light on only while night mode is on.
 # - turn_off_delay: Amount of time to leave the light on after the triggering sensor turns off.
 # - turn_on_brightness: The brightness of the light when turned on.
 # - turn_on_transition: Transition time for the light to turn on.
@@ -281,7 +282,10 @@ blueprint:
           default: false
         night_only:
           name: Trigger only in night mode
-          description: If enabled, the automation will only trigger if night mode is active
+          description: >-
+            If enabled, the sensor turns the light on only while night mode is
+            on. Lighting mode changes still apply during the day, so the light
+            is turned off when night mode ends.
           selector:
             boolean: {}
           default: false
@@ -387,18 +391,19 @@ conditions:
         state: 'off'
       - "{{ guest_mode == true }}"
 
-  # Night only constraint
+  # Night only constraint. It holds back only the sensor: night mode turns
+  # off before the lighting mode returns to normal in the morning, so the
+  # mode changes and the start trigger must still run during the day.
   - condition: or
     conditions:
-      - condition: and
-        conditions:
-          - condition: state
-            entity_id: input_boolean.night_mode
-            state: 'off'
-          - "{{ night_only == false }}"
+      - "{{ night_only == false }}"
       - condition: state
         entity_id: input_boolean.night_mode
         state: 'on'
+      - condition: not
+        conditions:
+          - condition: trigger
+            id: 'occupancy_starts'
 
   # Run in progress constraint. While a run is waiting to turn the light off,
   # ignore lighting mode changes other than the start of quiet mode. Restart
