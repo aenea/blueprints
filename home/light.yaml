@@ -306,6 +306,7 @@ variables:
   night_only: !input night_only
   nightlight_mode: !input nightlight_mode
   occupancy_mode: !input occupancy_mode
+  occupancy_sensor_entity: !input occupancy_sensor_entity
   only_off_mode: !input only_off_mode
   quiet_mode: !input quiet_mode
   # The light entities split by domain: switches only turn on and off,
@@ -404,6 +405,23 @@ conditions:
         conditions:
           - condition: trigger
             id: 'occupancy_starts'
+
+  # Re-trigger constraint. A re-trigger sensor that turns the sensor above on
+  # fires both triggers within milliseconds, and restart mode then cancels
+  # the first run in the middle of its light command; a LIFX light ignored
+  # the second one. Leave that start to the sensor's own trigger and
+  # re-trigger only while the sensor was already on.
+  - condition: not
+    conditions:
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: 'occupancy_starts'
+          - >-
+            {{ trigger.platform == 'state'
+               and not (is_state(occupancy_sensor_entity, 'on')
+                        and states[occupancy_sensor_entity].last_changed
+                            < trigger.to_state.last_changed) }}
 
   # Run in progress constraint. While a run is waiting to turn the light off,
   # ignore lighting mode changes other than the start of quiet mode. Restart
