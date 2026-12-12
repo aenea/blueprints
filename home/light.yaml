@@ -406,6 +406,22 @@ conditions:
           - condition: trigger
             id: 'occupancy_starts'
 
+  # Arrival constraint. Ignore an arrival that won't turn the light on. Restart
+  # mode would cancel a run that is waiting to turn the light off, and the
+  # arrival branch would then do nothing, leaving the light on.
+  - condition: or
+    conditions:
+      - condition: not
+        conditions:
+          - condition: trigger
+            id: 'arrival'
+      - condition: and
+        conditions:
+          - "{{ arrival_light == true }}"
+          - condition: state
+            entity_id: input_boolean.night_mode
+            state: 'on'
+
   # Re-trigger constraint. A re-trigger sensor that turns the sensor above on
   # fires both triggers within milliseconds, and restart mode then cancels
   # the first run in the middle of its light command; a LIFX light ignored
