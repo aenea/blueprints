@@ -276,7 +276,10 @@ blueprint:
         # Option to allow the automation to trigger when quiet mode is on
         quiet_mode:
           name: Trigger while in quiet mode
-          description: If enabled, the sensor automation can be triggered when quiet mode is on
+          description: >-
+            If enabled, the sensor automation can be triggered when quiet mode
+            is on. Without it, the sensor still works while one of the sleep
+            lights is on, which means someone is up for a bit.
           selector:
             boolean: {}
           default: false
@@ -370,6 +373,19 @@ triggers:
     not_to: 'quiet'
     id: 'quietmode_off'
 
+  # Trigger when a sleep light turns on. In quiet mode that means someone is
+  # up for a bit (a night trip): the sensor is ignored in quiet mode, so only a
+  # switch, a dashboard or a voice command can do it. The house stays quiet,
+  # which leaves the thermostat, the door lock and adaptive lighting alone;
+  # the light is tracked as in moonlight mode but ends off.
+  - trigger: state
+    entity_id: light.sleep_lights
+    not_from:
+      - 'unavailable'
+      - 'unknown'
+    to: 'on'
+    id: 'trip_start'
+
   # Trigger when someone arrives
   - trigger: state
     entity_id: !input arrival_entity
@@ -439,10 +455,23 @@ conditions:
                         and states[occupancy_sensor_entity].last_changed
                             < trigger.to_state.last_changed) }}
 
+  # Night trip constraint. The sleep lights turn on in the evening too; only a
+  # sleep light turned on in quiet mode means a night trip.
+  - condition: or
+    conditions:
+      - condition: not
+        conditions:
+          - condition: trigger
+            id: 'trip_start'
+      - condition: state
+        entity_id: input_select.home_lighting_mode
+        state: 'quiet'
+
   # Run in progress constraint. While a run is waiting to turn the light off,
-  # ignore lighting mode changes other than the start of quiet mode. Restart
-  # mode would cancel that run and leave the light on; the run applies the
-  # current lighting mode itself when it turns the light off.
+  # ignore lighting mode changes and the start of a night trip, other than the
+  # start of quiet mode. Restart mode would cancel that run and leave the
+  # light on; the run applies the current lighting mode itself when it turns
+  # the light off.
   - condition: not
     conditions:
       - condition: and
@@ -452,6 +481,7 @@ conditions:
               - 'moonlight_on'
               - 'moonlight_off'
               - 'quietmode_off'
+              - 'trip_start'
           - "{{ this is not none and (this.attributes.current | default(0) | int(0)) > 0 }}"
           - condition: state
             entity_id: !input light_entity
@@ -638,16 +668,18 @@ actions:
                   target:
                     entity_id: "{{ lights }}"
 
-    # Quiet mode has turned off with the room occupied or the light on. The
-    # occupancy trigger can't fire for a sensor that is already on, and it was
-    # ignored if it fired during quiet mode, so nothing would be waiting to turn
-    # the light off. Pick the room up from here. The light ends off, not at
-    # moonlight: quiet mode left the other lights off, and a glow here would
-    # keep the house from going quiet again.
-    - alias: "Quiet mode off: turn the light off once clear"
+    # Quiet mode has turned off, or a night trip has started, with the room
+    # occupied or the light on. The occupancy trigger can't fire for a sensor
+    # that is already on, and it was ignored if it fired during quiet mode, so
+    # nothing would be waiting to turn the light off. Pick the room up from
+    # here. The light ends off, not at moonlight: the other lights are off, and
+    # a glow here would keep the room lit all night.
+    - alias: "Quiet mode off or night trip: turn the light off once clear"
       conditions:
       - condition: trigger
-        id: 'quietmode_off'
+        id:
+          - 'quietmode_off'
+          - 'trip_start'
       - "{{ nightlight_mode == false }}"
       - "{{ occupancy_mode == true }}"
       - condition: or
@@ -706,7 +738,8 @@ actions:
             entity_id: input_boolean.home_occupancy
             state: 'on'
           - "{{ home_occupancy == true }}"
-      # Quiet mode constraint
+      # Quiet mode constraint. The sensor is ignored while the house is quiet,
+      # unless a sleep light is on: someone is up for a bit, so track the room
       - condition: or
         conditions:
           - condition: not
@@ -715,6 +748,9 @@ actions:
                 entity_id: input_select.home_lighting_mode
                 state: 'quiet'
           - "{{ quiet_mode == true }}"
+          - condition: state
+            entity_id: light.sleep_lights
+            state: 'on'
       sequence:
         - if:
             - "{{ only_off_mode == false }}"
@@ -751,7 +787,7 @@ actions:
           timeout: !input maximum_run_time
 
         # Turn off switches; turn off lights, or set them to moonlight in
-        # moonlight mode
+        # moonlight mode, or back to the night light in quiet mode
         - if: "{{ switches | count > 0 }}"
           then:
             - action: switch.turn_off
@@ -787,9 +823,24 @@ actions:
                     target:
                       entity_id: "{{ lights }}"
               else:
-                - action: light.turn_off
-                  target:
-                    entity_id: "{{ lights }}"
+                # A night light was lit before a night trip brought the room up
+                # to full; put it back rather than leaving the room dark
+                - if:
+                  - condition: state
+                    entity_id: input_select.home_lighting_mode
+                    state: 'quiet'
+                  - "{{ nightlight_mode == true }}"
+                  then:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: !input nightlight_brightness
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                  else:
+                    - action: light.turn_off
+                      target:
+                        entity_id: "{{ lights }}"
 
     # Turn on lights based on arrival
     - alias: "Arrival: on until a door opens"
