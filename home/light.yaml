@@ -638,6 +638,62 @@ actions:
                   target:
                     entity_id: "{{ lights }}"
 
+    # Quiet mode has turned off with the room occupied or the light on. The
+    # occupancy trigger can't fire for a sensor that is already on, and it was
+    # ignored if it fired during quiet mode, so nothing would be waiting to turn
+    # the light off. Pick the room up from here. The light ends off, not at
+    # moonlight: quiet mode left the other lights off, and a glow here would
+    # keep the house from going quiet again.
+    - alias: "Quiet mode off: turn the light off once clear"
+      conditions:
+      - condition: trigger
+        id: 'quietmode_off'
+      - "{{ nightlight_mode == false }}"
+      - "{{ occupancy_mode == true }}"
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: !input occupancy_sensor_entity
+            state: 'on'
+          - condition: state
+            entity_id: !input light_entity
+            match: any
+            state: 'on'
+      sequence:
+        - if:
+          - condition: state
+            entity_id: !input occupancy_sensor_entity
+            state: 'on'
+          then:
+            - alias: "Wait until the sensor has been off for the delay"
+              wait_for_trigger:
+              - trigger: state
+                entity_id: !input occupancy_sensor_entity
+                to: 'off'
+                for: !input turn_off_delay
+              timeout: !input maximum_run_time
+          else:
+            - alias: "Wait for the delay"
+              delay: !input turn_off_delay
+
+        # The room may have stayed dark the whole time
+        - condition: state
+          entity_id: !input light_entity
+          match: any
+          state: 'on'
+        - if: "{{ switches | count > 0 }}"
+          then:
+            - action: switch.turn_off
+              target:
+                entity_id: "{{ switches }}"
+        - if: "{{ lights | count > 0 }}"
+          then:
+            - action: light.turn_off
+              data:
+                transition: 10
+              target:
+                entity_id: "{{ lights }}"
+
     # Turn on lights based on occupancy
     - alias: "Occupancy: on, then off once clear"
       conditions:
