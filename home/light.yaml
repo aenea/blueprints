@@ -11,6 +11,7 @@
 # - night_only: Option to let the sensor turn the light on only while night mode is on.
 # - turn_off_delay: Amount of time to leave the light on after the triggering sensor turns off.
 # - turn_on_brightness: The brightness of the light when turned on.
+# - turn_on_color_temp: The color temperature of the light when turned on.
 # - turn_on_transition: Transition time for the light to turn on.
 # - ambient_light_mode: Option to use an ambient light sensor to determine if the lights should turn on.
 # - ambient_light_limit: The light will not turn on if the local ambient light is above the limit.
@@ -62,6 +63,22 @@ blueprint:
               mode: slider
               unit_of_measurement: "%"
           default: 100
+        # The color temperature of the light when turned on
+        turn_on_color_temp:
+          name: Color temperature
+          description: >-
+            The color temperature of the light when turned on, for lights that
+            support it. 0 leaves the color as it is. Moonlight and night light
+            change only the brightness, so they keep this color too, unless
+            moonlight uses a color of its own.
+          selector:
+            number:
+              min: 0
+              max: 10000
+              step: 100
+              mode: box
+              unit_of_measurement: K
+          default: 0
         # Transition time for the light to turn on
         turn_on_transition:
           name: On transition
@@ -312,6 +329,7 @@ variables:
   occupancy_sensor_entity: !input occupancy_sensor_entity
   only_off_mode: !input only_off_mode
   quiet_mode: !input quiet_mode
+  turn_on_color_temp: !input turn_on_color_temp
   # The light entities split by domain: switches only turn on and off,
   # lights also dim. A single entity may be stored as a plain string.
   lights: >-
@@ -595,12 +613,22 @@ actions:
                     entity_id: "{{ switches }}"
             - if: "{{ lights | count > 0 }}"
               then:
-                - action: light.turn_on
-                  data:
-                    brightness_pct: 100
-                    transition: 10
-                  target:
-                    entity_id: "{{ lights }}"
+                - if: "{{ turn_on_color_temp | int(0) > 0 }}"
+                  then:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: 100
+                        color_temp_kelvin: !input turn_on_color_temp
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                  else:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: 100
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
 
             # Wait for the sensor to turn off for the delay period, as an
             # occupancy run would, so the light doesn't stay on
@@ -770,12 +798,22 @@ actions:
                     entity_id: "{{ switches }}"
             - if: "{{ lights | count > 0 }}"
               then:
-                - action: light.turn_on
-                  data:
-                    brightness_pct: !input turn_on_brightness
-                    transition: !input turn_on_transition
-                  target:
-                    entity_id: "{{ lights }}"
+                - if: "{{ turn_on_color_temp | int(0) > 0 }}"
+                  then:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: !input turn_on_brightness
+                        color_temp_kelvin: !input turn_on_color_temp
+                        transition: !input turn_on_transition
+                      target:
+                        entity_id: "{{ lights }}"
+                  else:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: !input turn_on_brightness
+                        transition: !input turn_on_transition
+                      target:
+                        entity_id: "{{ lights }}"
 
         # Wait for the sensor to turn off for the delay period
         - alias: "Wait until the sensor has been off for the delay"
@@ -859,12 +897,22 @@ actions:
                 entity_id: "{{ switches }}"
         - if: "{{ lights | count > 0 }}"
           then:
-            - action: light.turn_on
-              data:
-                brightness_pct: !input turn_on_brightness
-                transition: !input turn_on_transition
-              target:
-                entity_id: "{{ lights }}"
+            - if: "{{ turn_on_color_temp | int(0) > 0 }}"
+              then:
+                - action: light.turn_on
+                  data:
+                    brightness_pct: !input turn_on_brightness
+                    color_temp_kelvin: !input turn_on_color_temp
+                    transition: !input turn_on_transition
+                  target:
+                    entity_id: "{{ lights }}"
+              else:
+                - action: light.turn_on
+                  data:
+                    brightness_pct: !input turn_on_brightness
+                    transition: !input turn_on_transition
+                  target:
+                    entity_id: "{{ lights }}"
 
         # Wait for doors to open or arrival_run_time to elapse
         - alias: "Wait for a door to open"
