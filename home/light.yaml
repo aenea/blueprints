@@ -659,14 +659,24 @@ actions:
                         entity_id: "{{ lights }}"
 
             # Wait for the sensor to turn off for the delay period, as an
-            # occupancy run would, so the light doesn't stay on
-            - alias: "Wait until the sensor has been off for the delay"
-              wait_for_trigger:
-              - trigger: state
+            # occupancy run would, so the light doesn't stay on. Check the
+            # sensor first: a wait only sees it change, so one that turned off
+            # while the light was turning on would leave the light on.
+            - if:
+              - condition: state
                 entity_id: !input occupancy_sensor_entity
-                to: 'off'
-                for: !input turn_off_delay
-              timeout: !input maximum_run_time
+                state: 'on'
+              then:
+                - alias: "Wait until the sensor has been off for the delay"
+                  wait_for_trigger:
+                  - trigger: state
+                    entity_id: !input occupancy_sensor_entity
+                    to: 'off'
+                    for: !input turn_off_delay
+                  timeout: !input maximum_run_time
+              else:
+                - alias: "Wait for the delay"
+                  delay: !input turn_off_delay
 
             # Turn off switches; turn off lights, or back to moonlight in
             # moonlight mode
@@ -854,14 +864,25 @@ actions:
                       target:
                         entity_id: "{{ lights }}"
 
-        # Wait for the sensor to turn off for the delay period
-        - alias: "Wait until the sensor has been off for the delay"
-          wait_for_trigger:
-          - trigger: state
+        # Wait for the sensor to turn off for the delay period. Check the
+        # sensor first: a wait only sees it change, so a sensor that turned
+        # off while the light was turning on (a door opened and shut in under
+        # a second) would leave the light on until the maximum run time.
+        - if:
+          - condition: state
             entity_id: !input occupancy_sensor_entity
-            to: 'off'
-            for: !input turn_off_delay
-          timeout: !input maximum_run_time
+            state: 'on'
+          then:
+            - alias: "Wait until the sensor has been off for the delay"
+              wait_for_trigger:
+              - trigger: state
+                entity_id: !input occupancy_sensor_entity
+                to: 'off'
+                for: !input turn_off_delay
+              timeout: !input maximum_run_time
+          else:
+            - alias: "Wait for the delay"
+              delay: !input turn_off_delay
 
         # Turn off switches; turn off lights, or set them to moonlight in
         # moonlight mode, or back to the night light in quiet mode
