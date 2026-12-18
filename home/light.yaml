@@ -19,6 +19,7 @@
 # - moonlight_mode: Option to enable moonlight mode.
 # - moonlight_brightness: Light brightness during moonlighting.
 # - moonlight_color: Option to use color for moonlight.
+# - moonlight_color_temp: The color temperature of the light during moonlighting.
 # - nightlight_mode: Option to enable night light mode.
 # - nightlight_brightness: Light brightness during night light mode.
 # - maximum_run_time: Maximum amount of time before the switch is turned off.
@@ -68,9 +69,9 @@ blueprint:
           name: Color temperature
           description: >-
             The color temperature of the light when turned on, for lights that
-            support it. 0 leaves the color as it is. Moonlight and night light
-            change only the brightness, so they keep this color too, unless
-            moonlight uses a color of its own.
+            support it. 0 leaves the color as it is. Night light changes only
+            the brightness, so it keeps this color; so does moonlight, unless
+            it has a color or color temperature of its own.
           selector:
             number:
               min: 0
@@ -212,6 +213,21 @@ blueprint:
           selector:
             boolean: {}
           default: false
+        # The color temperature of the light during moonlighting
+        moonlight_color_temp:
+          name: Moonlight color temperature
+          description: >-
+            The color temperature of the moonlight, for lights that support
+            it. 0 leaves the color as it is. Ignored when moonlight uses
+            color.
+          selector:
+            number:
+              min: 0
+              max: 10000
+              step: 100
+              mode: box
+              unit_of_measurement: K
+          default: 0
         # Option to enable night light mode
         nightlight_mode:
           name: Night light
@@ -322,6 +338,7 @@ variables:
   light_entity: !input light_entity
   moonlight_brightness: !input moonlight_brightness
   moonlight_color: !input moonlight_color
+  moonlight_color_temp: !input moonlight_color_temp
   moonlight_mode: !input moonlight_mode
   night_only: !input night_only
   nightlight_mode: !input nightlight_mode
@@ -520,19 +537,30 @@ actions:
       # Only lights can dim; switches stay off
       - "{{ lights | count > 0 }}"
       sequence:
-        - if:
-          - "{{ moonlight_color == true }}"
-          then:
-            - action: light.turn_on
-              data:
-                brightness_pct: "{{ moonlight_brightness }}"
-                hs_color:
-                  - "{{ range(360)|random }}"
-                  - "{{ range(80,101)|random }}"
-                transition: 10
-              target:
-                entity_id: "{{ lights }}"
-          else:
+        - choose:
+          - alias: "Moonlight in a random color"
+            conditions: "{{ moonlight_color == true }}"
+            sequence:
+              - action: light.turn_on
+                data:
+                  brightness_pct: "{{ moonlight_brightness }}"
+                  hs_color:
+                    - "{{ range(360)|random }}"
+                    - "{{ range(80,101)|random }}"
+                  transition: 10
+                target:
+                  entity_id: "{{ lights }}"
+          - alias: "Moonlight at its own color temperature"
+            conditions: "{{ moonlight_color_temp | int(0) > 0 }}"
+            sequence:
+              - action: light.turn_on
+                data:
+                  brightness_pct: "{{ moonlight_brightness }}"
+                  color_temp_kelvin: !input moonlight_color_temp
+                  transition: 10
+                target:
+                  entity_id: "{{ lights }}"
+          default:
             - action: light.turn_on
               data:
                 brightness_pct: "{{ moonlight_brightness }}"
@@ -657,19 +685,30 @@ actions:
                         state: 'moonlight'
                       - "{{ moonlight_mode == true }}"
                   then:
-                  - if:
-                    - "{{ moonlight_color == true }}"
-                    then:
-                      - action: light.turn_on
-                        data:
-                          brightness_pct: "{{ moonlight_brightness }}"
-                          hs_color:
-                            - "{{ range(360)|random }}"
-                            - "{{ range(80,101)|random }}"
-                          transition: 10
-                        target:
-                          entity_id: "{{ lights }}"
-                    else:
+                  - choose:
+                    - alias: "Moonlight in a random color"
+                      conditions: "{{ moonlight_color == true }}"
+                      sequence:
+                        - action: light.turn_on
+                          data:
+                            brightness_pct: "{{ moonlight_brightness }}"
+                            hs_color:
+                              - "{{ range(360)|random }}"
+                              - "{{ range(80,101)|random }}"
+                            transition: 10
+                          target:
+                            entity_id: "{{ lights }}"
+                    - alias: "Moonlight at its own color temperature"
+                      conditions: "{{ moonlight_color_temp | int(0) > 0 }}"
+                      sequence:
+                        - action: light.turn_on
+                          data:
+                            brightness_pct: "{{ moonlight_brightness }}"
+                            color_temp_kelvin: !input moonlight_color_temp
+                            transition: 10
+                          target:
+                            entity_id: "{{ lights }}"
+                    default:
                       - action: light.turn_on
                         data:
                           brightness_pct: "{{ moonlight_brightness }}"
@@ -841,19 +880,30 @@ actions:
                     state: 'moonlight'
                   - "{{ moonlight_mode == true }}"
               then:
-              - if:
-                - "{{ moonlight_color == true }}"
-                then:
-                  - action: light.turn_on
-                    data:
-                      brightness_pct: "{{ moonlight_brightness }}"
-                      hs_color:
-                        - "{{ range(360)|random }}"
-                        - "{{ range(80,101)|random }}"
-                      transition: 10
-                    target:
-                      entity_id: "{{ lights }}"
-                else:
+              - choose:
+                - alias: "Moonlight in a random color"
+                  conditions: "{{ moonlight_color == true }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        hs_color:
+                          - "{{ range(360)|random }}"
+                          - "{{ range(80,101)|random }}"
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                - alias: "Moonlight at its own color temperature"
+                  conditions: "{{ moonlight_color_temp | int(0) > 0 }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        color_temp_kelvin: !input moonlight_color_temp
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                default:
                   - action: light.turn_on
                     data:
                       brightness_pct: "{{ moonlight_brightness }}"
@@ -939,19 +989,30 @@ actions:
                     state: 'moonlight'
                   - "{{ moonlight_mode == true }}"
               then:
-              - if:
-                - "{{ moonlight_color == true }}"
-                then:
-                  - action: light.turn_on
-                    data:
-                      brightness_pct: "{{ moonlight_brightness }}"
-                      hs_color:
-                        - "{{ range(360)|random }}"
-                        - "{{ range(80,101)|random }}"
-                      transition: 10
-                    target:
-                      entity_id: "{{ lights }}"
-                else:
+              - choose:
+                - alias: "Moonlight in a random color"
+                  conditions: "{{ moonlight_color == true }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        hs_color:
+                          - "{{ range(360)|random }}"
+                          - "{{ range(80,101)|random }}"
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                - alias: "Moonlight at its own color temperature"
+                  conditions: "{{ moonlight_color_temp | int(0) > 0 }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        color_temp_kelvin: !input moonlight_color_temp
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                default:
                   - action: light.turn_on
                     data:
                       brightness_pct: "{{ moonlight_brightness }}"
@@ -1019,19 +1080,30 @@ actions:
                     state: 'moonlight'
                   - "{{ moonlight_mode == true }}"
               then:
-              - if:
-                - "{{ moonlight_color == true }}"
-                then:
-                  - action: light.turn_on
-                    data:
-                      brightness_pct: "{{ moonlight_brightness }}"
-                      hs_color:
-                        - "{{ range(360)|random }}"
-                        - "{{ range(80,101)|random }}"
-                      transition: 10
-                    target:
-                      entity_id: "{{ lights }}"
-                else:
+              - choose:
+                - alias: "Moonlight in a random color"
+                  conditions: "{{ moonlight_color == true }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        hs_color:
+                          - "{{ range(360)|random }}"
+                          - "{{ range(80,101)|random }}"
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                - alias: "Moonlight at its own color temperature"
+                  conditions: "{{ moonlight_color_temp | int(0) > 0 }}"
+                  sequence:
+                    - action: light.turn_on
+                      data:
+                        brightness_pct: "{{ moonlight_brightness }}"
+                        color_temp_kelvin: !input moonlight_color_temp
+                        transition: 10
+                      target:
+                        entity_id: "{{ lights }}"
+                default:
                   - action: light.turn_on
                     data:
                       brightness_pct: "{{ moonlight_brightness }}"
