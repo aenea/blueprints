@@ -1,0 +1,160 @@
+# Summary:
+# This blueprint works around a Home Assistant bug
+# (https://github.com/home-assistant/core/issues/192815) that can leave an Echo
+# running hassmic half connected after a restart.
+# It includes the following inputs:
+# - satellite: The Echo's Assist satellite.
+# - assistant_volume: The Echo's "Assistant volume" setting.
+# - wake_word_select: The Echo's "Wake word" setting.
+# - stuck_actions: What to do if the Echo is still half connected after three reloads.
+#
+# Two minutes after Home Assistant starts, the automation reloads a half
+# connected Echo until it is fully back, then puts its wake word setting back.
+# Delete the automations made from it once the bug is fixed.
+
+blueprint:
+  name: Echo reconnect after restart
+  description: >-
+    Works around a Home Assistant bug (github.com/home-assistant/core/issues/192815)
+    that can leave an Echo (hassmic) half connected after a restart: its settings
+    are unavailable and voice may not work, while the satellite still looks idle.
+    Two minutes after startup, an Echo in that state is reloaded until it is fully
+    back (it normally takes two reloads, three at most), then its wake word
+    setting is restored. An Echo that is healthy or switched off is left alone.
+    Delete the automations made from this blueprint once the bug is fixed.
+  domain: automation
+  author: Scott Anderson
+  source_url: https://raw.githubusercontent.com/aenea/blueprints/main/home/echo_reconnect.yaml
+  homeassistant:
+    min_version: "2026.6.0"
+  input:
+    echo_section:
+      name: Echo
+      icon: mdi:microphone-message
+      input:
+        satellite:
+          name: Assist satellite
+          description: The Echo's Assist satellite
+          selector:
+            entity:
+              filter:
+                - domain: assist_satellite
+                  integration: esphome
+        assistant_volume:
+          name: Assistant volume
+          description: >-
+            The Echo's "Assistant volume" setting. It is unavailable while the
+            Echo is half connected.
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: esphome
+        wake_word_select:
+          name: Wake word
+          description: >-
+            The Echo's "Wake word" setting (not "Wake word 2"). It stays
+            unavailable after the first reload until the satellite reconnects, and
+            is put back if a reload clears it.
+          selector:
+            entity:
+              filter:
+                - domain: select
+                  integration: esphome
+    stuck_section:
+      name: Still stuck
+      icon: mdi:alert-circle-outline
+      input:
+        stuck_actions:
+          name: Actions if still stuck
+          description: >-
+            Run if the Echo is still half connected after three reloads, for
+            example a notification to your phone. The variable echo_name holds the
+            Echo's name, such as "Garage Echo".
+          default: []
+          selector:
+            action: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  satellite: !input satellite
+  assistant_volume: !input assistant_volume
+  wake_word_select: !input wake_word_select
+  echo_name: >-
+    {{ area_name(satellite) ~ ' Echo' if area_name(satellite)
+    else device_attr(device_id(satellite), 'name_by_user') or device_attr(device_id(satellite), 'name') or 'Echo' }}
+
+triggers:
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - alias: Give the Echo time to connect
+    delay:
+      minutes: 2
+  - alias: Remember the wake word
+    variables:
+      wake_word: "{{ states(wake_word_select) }}"
+  - alias: Reload until fully connected
+    note: One reload brings the settings back but leaves the satellite on the old connection, which shows as an unavailable wake word setting. The next reload replaces it.
+    repeat:
+      while:
+        - condition: not
+          conditions:
+            - condition: state
+              entity_id: !input satellite
+              state:
+                - unavailable
+                - unknown
+          note: An Echo that is off or off the network has an unavailable satellite, and a reload would not help.
+        - condition: state
+          entity_id:
+            - !input assistant_volume
+            - !input wake_word_select
+          match: any
+          state: unavailable
+        - condition: template
+          value_template: "{{ repeat.index <= 3 }}"
+      sequence:
+        - alias: Let a conversation finish first
+          wait_template: "{{ states(satellite) not in ['listening', 'processing', 'responding'] }}"
+          timeout:
+            minutes: 1
+          continue_on_timeout: true
+        - action: homeassistant.reload_config_entry
+          continue_on_error: true
+          data:
+            entry_id: "{{ config_entry_id(assistant_volume) }}"
+        - delay:
+            seconds: 20
+  - alias: Restore the wake word
+    if:
+      - condition: state
+        entity_id: !input wake_word_select
+        state: no_wake_word
+      - condition: template
+        value_template: "{{ wake_word not in ['no_wake_word', 'unavailable', 'unknown'] }}"
+    then:
+      - action: select.select_option
+        target:
+          entity_id: !input wake_word_select
+        data:
+          option: "{{ wake_word }}"
+  - alias: Run the still-stuck actions
+    if:
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: !input satellite
+            state:
+              - unavailable
+              - unknown
+      - condition: state
+        entity_id:
+          - !input assistant_volume
+          - !input wake_word_select
+        match: any
+        state: unavailable
+    then: !input stuck_actions
