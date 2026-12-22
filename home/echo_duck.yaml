@@ -1,0 +1,152 @@
+# Summary:
+# This blueprint lowers a speaker while someone talks to an Echo running hassmic.
+# It includes the following inputs:
+# - satellite: The Echo's Assist satellite.
+# - wake_word_event: The Echo's wake word event, which fires a moment before the satellite listens.
+# - speaker: The speaker to lower.
+# - duck_level: How loud the speaker plays while ducked, as a share of its volume.
+#
+# The automation triggers on the wake word and when the satellite starts
+# listening. It acts only while the speaker is playing, waits for the
+# conversation to end (follow-up questions included) and then puts the volume
+# back. A small volume change made while ducked ("turn it up") is applied to the
+# original volume; a bigger one is kept.
+
+blueprint:
+  name: Echo music ducking
+  description: >-
+    While someone is talking to an Echo (hassmic), lower a speaker to a share of
+    its volume, and put it back about 1.5 seconds after the conversation ends.
+    Only acts while the speaker is playing. A small volume change made while
+    ducked ("turn it up") is applied to the original volume; a bigger one is
+    kept. For a room with two speakers, make one automation per speaker.
+  domain: automation
+  author: Scott Anderson
+  source_url: https://raw.githubusercontent.com/aenea/blueprints/main/home/echo_duck.yaml
+  homeassistant:
+    min_version: "2026.7.0"
+  input:
+    echo_section:
+      name: Echo
+      icon: mdi:microphone-message
+      input:
+        satellite:
+          name: Assist satellite
+          description: The Echo's Assist satellite
+          selector:
+            entity:
+              filter:
+                - domain: assist_satellite
+        wake_word_event:
+          name: Wake word event
+          description: >-
+            The Echo's "Wake word" event. It fires up to a second before the
+            satellite starts listening, so the music drops sooner.
+          selector:
+            entity:
+              filter:
+                - domain: event
+                  integration: esphome
+    speaker_section:
+      name: Speaker
+      icon: mdi:speaker
+      input:
+        speaker:
+          name: Speaker
+          description: The speaker to lower while the Echo listens and answers
+          selector:
+            entity:
+              filter:
+                - domain: media_player
+        duck_level:
+          name: Ducked volume
+          description: How loud the speaker plays while ducked, as a share of its volume
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 90
+              step: 5
+              unit_of_measurement: "%"
+              mode: slider
+
+mode: single
+max_exceeded: silent
+
+variables:
+  satellite: !input satellite
+  speaker: !input speaker
+  duck_level: !input duck_level
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: !input wake_word_event
+    options:
+      event_type:
+        - detected
+    note: Fires 0.2 to 0.8 s before the satellite reports listening, so the music drops sooner.
+  - trigger: assist_satellite.listening
+    target:
+      entity_id: !input satellite
+    note: Covers conversations started without the wake word (button, follow-up question).
+
+conditions:
+  - condition: media_player.is_playing
+    target:
+      entity_id: !input speaker
+  - condition: numeric_state
+    entity_id: !input speaker
+    attribute: volume_level
+    above: 0
+    note: Also checks that the speaker reports a volume at all; there is nothing to duck at 0.
+
+actions:
+  - variables:
+      original: "{{ (state_attr(speaker, 'volume_level') * 100) | round(0) | int }}"
+      ducked: "{{ [[(original * duck_level / 100) | round(0) | int, 2] | max, original] | min }}"
+  - alias: Duck
+    action: media_player.volume_set
+    target:
+      entity_id: !input speaker
+    data:
+      volume_level: "{{ (ducked + 0.2) / 100 }}"
+    continue_on_error: true
+    note: Speaker volume is a whole number out of 100. The extra 0.2 keeps a value like 0.29 from being cut down to 28.
+  - alias: Wait until the conversation is over
+    repeat:
+      sequence:
+        - wait_template: "{{ states(satellite) not in ['listening', 'processing', 'responding'] }}"
+          timeout:
+            minutes: 1
+          continue_on_timeout: true
+        - delay:
+            milliseconds: 1500
+          note: Bridges the gap between wake word and listening, and the brief idle before a follow-up question.
+      until:
+        - condition: or
+          conditions:
+            - condition: state
+              entity_id: !input satellite
+              state:
+                - idle
+                - unavailable
+                - unknown
+            - condition: template
+              value_template: "{{ repeat.index >= 5 }}"
+  - variables:
+      current: "{{ (state_attr(speaker, 'volume_level') | float(ducked / 100) * 100) | round(0) | int }}"
+      restored: "{{ ([original + current - ducked, 100] | min) if (current - ducked) | abs <= 2 else current }}"
+  - alias: Restore
+    action: media_player.volume_set
+    target:
+      entity_id: !input speaker
+    data:
+      volume_level: "{{ [(restored + 0.2) / 100, 1] | min }}"
+    note: A one-step change while ducked (turn it up) is applied to the original volume. A bigger change (set the volume to 40) is kept as it is.
+  - alias: Wait until the speaker reports the restored volume
+    wait_template: "{{ (state_attr(speaker, 'volume_level') | float(0) * 100) | round(0) | int == restored }}"
+    timeout:
+      seconds: 3
+    continue_on_timeout: true
+    note: Keeps the next run from reading the ducked volume as the original.
