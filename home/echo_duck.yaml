@@ -1,15 +1,15 @@
 # Summary:
 # This blueprint lowers a speaker while someone talks to an Echo running hassmic.
 # It includes the following inputs:
-# - satellite: The Echo's Assist satellite.
-# - wake_word_event: The Echo's wake word event, which fires a moment before the satellite listens.
+# - satellite: The Assist satellite of each Echo in the room (one or more).
+# - wake_word_event: Each Echo's wake word event, which fires a moment before its satellite listens.
 # - speaker: The speaker to lower.
 # - duck_level: How loud the speaker plays while ducked, as a share of its volume.
 #
-# The automation triggers on the wake word and when the satellite starts
-# listening. It acts only while the speaker is playing, waits for the
-# conversation to end (follow-up questions included) and then puts the volume
-# back. A small volume change made while ducked ("turn it up") is applied to the
+# The automation triggers on a wake word and when a satellite starts listening.
+# It acts only while the speaker is playing, waits until none of the Echos is in
+# a conversation (follow-up questions included) and then puts the volume back.
+# A small volume change made while ducked ("turn it up") is applied to the
 # original volume; a bigger one is kept.
 
 blueprint:
@@ -17,9 +17,11 @@ blueprint:
   description: >-
     While someone is talking to an Echo (hassmic), lower a speaker to a share of
     its volume, and put it back about 1.5 seconds after the conversation ends.
-    Only acts while the speaker is playing. A small volume change made while
-    ducked ("turn it up") is applied to the original volume; a bigger one is
-    kept. For a room with two speakers, make one automation per speaker.
+    Pick every Echo in the room: the volume stays down until none of them is in
+    a conversation. Only acts while the speaker is playing. A small volume
+    change made while ducked ("turn it up") is applied to the original volume;
+    a bigger one is kept. For a room with two speakers, make one automation per
+    speaker.
   domain: automation
   author: Scott Anderson
   source_url: https://raw.githubusercontent.com/aenea/blueprints/main/home/echo_duck.yaml
@@ -27,23 +29,25 @@ blueprint:
     min_version: "2026.7.0"
   input:
     echo_section:
-      name: Echo
+      name: Echos
       icon: mdi:microphone-message
       input:
         satellite:
-          name: Assist satellite
-          description: The Echo's Assist satellite
+          name: Assist satellites
+          description: The Assist satellite of each Echo in the room
           selector:
             entity:
+              multiple: true
               filter:
                 - domain: assist_satellite
         wake_word_event:
-          name: Wake word event
+          name: Wake word events
           description: >-
-            The Echo's "Wake word" event. It fires up to a second before the
+            Each Echo's "Wake word" event. It fires up to a second before the
             satellite starts listening, so the music drops sooner.
           selector:
             entity:
+              multiple: true
               filter:
                 - domain: event
                   integration: esphome
@@ -53,7 +57,7 @@ blueprint:
       input:
         speaker:
           name: Speaker
-          description: The speaker to lower while the Echo listens and answers
+          description: The speaker to lower while an Echo listens and answers
           selector:
             entity:
               filter:
@@ -75,6 +79,8 @@ max_exceeded: silent
 
 variables:
   satellite: !input satellite
+  # Automations made before the input took several Echos hold a single entity ID.
+  satellites: "{{ [satellite] if satellite is string else satellite }}"
   speaker: !input speaker
   duck_level: !input duck_level
 
@@ -113,10 +119,10 @@ actions:
       volume_level: "{{ (ducked + 0.2) / 100 }}"
     continue_on_error: true
     note: Speaker volume is a whole number out of 100. The extra 0.2 keeps a value like 0.29 from being cut down to 28.
-  - alias: Wait until the conversation is over
+  - alias: Wait until every conversation is over
     repeat:
       sequence:
-        - wait_template: "{{ states(satellite) not in ['listening', 'processing', 'responding'] }}"
+        - wait_template: "{{ satellites | select('is_state', ['listening', 'processing', 'responding']) | list | count == 0 }}"
           timeout:
             minutes: 1
           continue_on_timeout: true
@@ -132,6 +138,7 @@ actions:
                 - idle
                 - unavailable
                 - unknown
+              note: Every one of the Echos, so a conversation another Echo picks up keeps the music down.
             - condition: template
               value_template: "{{ repeat.index >= 5 }}"
   - variables:
