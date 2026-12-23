@@ -24,7 +24,7 @@
 # - nightlight_brightness: Light brightness during night light mode.
 # - maximum_run_time: Maximum amount of time before the switch is turned off.
 # - arrival_run_time: Amount of time to wait before turning off the arrival light.
-# - door_entities: Doors that will turn off the arrival light when opened.
+# - door_entities: Doors that will turn off the arrival light when opened once the arriving person is home.
 
 
 blueprint:
@@ -280,7 +280,11 @@ blueprint:
         # Doors that will turn off the light when opened
         door_entities:
           name: Doors
-          description: Doors that will turn off the arrival light when opened
+          description: >-
+            Doors that will turn off the arrival light when opened. A door
+            counts only once the arriving person's phone is within 200 m of
+            home, so someone already home can't turn the light off before
+            they get here.
           default: []
           selector:
             entity:
@@ -332,6 +336,7 @@ variables:
   ambient_light_sensor: !input ambient_light_sensor
   arrival_light: !input arrival_light
   arrival_entity: !input arrival_entity
+  arrival_run_time: !input arrival_run_time
   door_entities: !input door_entities
   guest_mode: !input guest_mode
   home_occupancy: !input home_occupancy
@@ -985,13 +990,46 @@ actions:
                   target:
                     entity_id: "{{ lights }}"
 
-        # Wait for doors to open or arrival_run_time to elapse
-        - alias: "Wait for a door to open"
-          wait_for_trigger:
-            - trigger: state
-              entity_id: !input door_entities
-              to: 'on'
-          timeout: !input arrival_run_time
+        # Wait for a door to open or arrival_run_time to elapse. The home
+        # zone is entered minutes before the car pulls in, so a door opened
+        # by someone already home would turn the light off before the
+        # arriving person gets here. A door counts only once their phone
+        # puts them within arrival_radius metres of home; a person with no
+        # location counts as home. Any other door opening goes back to
+        # waiting, until the same deadline. The distance is worked out here
+        # because distance() answers in miles or kilometres, whichever unit
+        # system Home Assistant uses.
+        - variables:
+            arrival_radius: 200
+            arrival_deadline: >-
+              {% set d = arrival_run_time %}
+              {% set run = timedelta(**d) if d is mapping
+                           else as_timedelta(d | string) %}
+              {{ as_timestamp(now()) + run.total_seconds() }}
+        - alias: "Wait for a door to open once the arriving person is home"
+          repeat:
+            sequence:
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: !input door_entities
+                    to: 'on'
+                timeout: "{{ [arrival_deadline - as_timestamp(now()), 0] | max }}"
+            until:
+              - alias: "The run time is up, or the arriving person is home"
+                condition: template
+                value_template: >-
+                  {%- set lat = state_attr(trigger.entity_id, 'latitude') -%}
+                  {%- set lon = state_attr(trigger.entity_id, 'longitude') -%}
+                  {%- if as_timestamp(now()) >= arrival_deadline - 1
+                         or lat is none or lon is none -%}
+                    true
+                  {%- else -%}
+                    {%- set hlat = state_attr('zone.home', 'latitude') | float -%}
+                    {%- set hlon = state_attr('zone.home', 'longitude') | float -%}
+                    {%- set x = (lon - hlon) * cos((lat + hlat) * pi / 360) -%}
+                    {%- set y = lat - hlat -%}
+                    {{ sqrt(x * x + y * y) * pi / 180 * 6371000 <= arrival_radius }}
+                  {%- endif -%}
 
         # Turn off switches; turn off lights, or set them to moonlight in
         # moonlight mode
