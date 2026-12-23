@@ -24,7 +24,10 @@
 # - nightlight_brightness: Light brightness during night light mode.
 # - maximum_run_time: Maximum amount of time before the switch is turned off.
 # - arrival_run_time: Amount of time to wait before turning off the arrival light.
-# - door_entities: Doors that will turn off the arrival light when opened once the arriving person is home.
+# - door_entities: Doors that will turn off the arrival light when opened.
+# - arrival_wifi_sensors: Phone Wi-Fi connection sensors; the arriving phone joining a home network ends the arrival light instead of the doors.
+# - arrival_wifi_networks: Wi-Fi network names (SSIDs) that count as home.
+# - arrival_wifi_delay: How long the arrival light stays on after the phone joins a home network.
 
 
 blueprint:
@@ -281,16 +284,48 @@ blueprint:
         door_entities:
           name: Doors
           description: >-
-            Doors that will turn off the arrival light when opened. A door
-            counts only once the arriving person's phone is within 200 m of
-            home, so someone already home can't turn the light off before
-            they get here.
+            Doors that will turn off the arrival light when opened, for an
+            arriving person whose phone has no Wi-Fi sensor below
           default: []
           selector:
             entity:
               domain:
                 - binary_sensor
               multiple: true
+        # Phone Wi-Fi sensors that end the arrival light instead of the doors
+        arrival_wifi_sensors:
+          name: Phone Wi-Fi sensors
+          description: >-
+            The companion app's Wi-Fi connection sensor of each arriving
+            person's phone. When the arriving person's phone joins a home
+            network, the light turns off after the Wi-Fi delay and the doors
+            are ignored, so someone already home can't turn it off before they
+            get here. The run time still applies while waiting for the phone.
+          default: []
+          selector:
+            entity:
+              domain:
+                - sensor
+              integration: mobile_app
+              multiple: true
+        # Wi-Fi network names that count as home
+        arrival_wifi_networks:
+          name: Home Wi-Fi networks
+          description: Wi-Fi network names (SSIDs) that count as home
+          default: []
+          selector:
+            text:
+              multiple: true
+        # How long the light stays on after the phone joins a home network
+        arrival_wifi_delay:
+          name: Wi-Fi delay
+          description: >-
+            How long the arrival light stays on after the arriving phone joins
+            a home network
+          selector:
+            duration: {}
+          default:
+            minutes: 5
     modes_section:
       name: Modes
       icon: mdi:home-cog
@@ -336,7 +371,8 @@ variables:
   ambient_light_sensor: !input ambient_light_sensor
   arrival_light: !input arrival_light
   arrival_entity: !input arrival_entity
-  arrival_run_time: !input arrival_run_time
+  arrival_wifi_networks: !input arrival_wifi_networks
+  arrival_wifi_sensors: !input arrival_wifi_sensors
   door_entities: !input door_entities
   guest_mode: !input guest_mode
   home_occupancy: !input home_occupancy
@@ -957,7 +993,7 @@ actions:
                         entity_id: "{{ lights }}"
 
     # Turn on lights based on arrival
-    - alias: "Arrival: on until a door opens"
+    - alias: "Arrival: on until the person is home"
       conditions:
       - condition: trigger
         id: 'arrival'
@@ -990,46 +1026,39 @@ actions:
                   target:
                     entity_id: "{{ lights }}"
 
-        # Wait for a door to open or arrival_run_time to elapse. The home
-        # zone is entered minutes before the car pulls in, so a door opened
-        # by someone already home would turn the light off before the
-        # arriving person gets here. A door counts only once their phone
-        # puts them within arrival_radius metres of home; a person with no
-        # location counts as home. Any other door opening goes back to
-        # waiting, until the same deadline. The distance is worked out here
-        # because distance() answers in miles or kilometres, whichever unit
-        # system Home Assistant uses.
+        # The arriving person's own phone Wi-Fi sensor: the one on the same
+        # device as one of their trackers. Empty when none is set up.
         - variables:
-            arrival_radius: 200
-            arrival_deadline: >-
-              {% set d = arrival_run_time %}
-              {% set run = timedelta(**d) if d is mapping
-                           else as_timedelta(d | string) %}
-              {{ as_timestamp(now()) + run.total_seconds() }}
-        - alias: "Wait for a door to open once the arriving person is home"
-          repeat:
-            sequence:
-              - wait_for_trigger:
-                  - trigger: state
-                    entity_id: !input door_entities
-                    to: 'on'
-                timeout: "{{ [arrival_deadline - as_timestamp(now()), 0] | max }}"
-            until:
-              - alias: "The run time is up, or the arriving person is home"
-                condition: template
-                value_template: >-
-                  {%- set lat = state_attr(trigger.entity_id, 'latitude') -%}
-                  {%- set lon = state_attr(trigger.entity_id, 'longitude') -%}
-                  {%- if as_timestamp(now()) >= arrival_deadline - 1
-                         or lat is none or lon is none -%}
-                    true
-                  {%- else -%}
-                    {%- set hlat = state_attr('zone.home', 'latitude') | float -%}
-                    {%- set hlon = state_attr('zone.home', 'longitude') | float -%}
-                    {%- set x = (lon - hlon) * cos((lat + hlat) * pi / 360) -%}
-                    {%- set y = lat - hlat -%}
-                    {{ sqrt(x * x + y * y) * pi / 180 * 6371000 <= arrival_radius }}
-                  {%- endif -%}
+            arrival_wifi_sensor: >-
+              {%- set trackers = state_attr(trigger.entity_id, 'device_trackers') or [] -%}
+              {%- set devices = trackers | map('device_id') | reject('none') | list -%}
+              {%- set ns = namespace(found='') -%}
+              {%- for sensor in arrival_wifi_sensors
+                    if not ns.found and device_id(sensor) in devices -%}
+                {%- set ns.found = sensor -%}
+              {%- endfor -%}
+              {{ ns.found }}
+        - if: "{{ arrival_wifi_sensor != '' and arrival_wifi_networks | count > 0 }}"
+          then:
+            # The home zone is entered minutes before the car pulls in, and a
+            # door opened by someone already home would end a door wait before
+            # the arriving person gets here. Wait for their phone to join a
+            # home network instead, then leave the light on for the delay.
+            - alias: "Wait for the arriving phone to join a home network"
+              wait_template: "{{ states(arrival_wifi_sensor) in arrival_wifi_networks }}"
+              timeout: !input arrival_run_time
+            - if: "{{ wait.completed }}"
+              then:
+                - alias: "Leave the light on for the Wi-Fi delay"
+                  delay: !input arrival_wifi_delay
+          else:
+            # Wait for doors to open or arrival_run_time to elapse
+            - alias: "Wait for a door to open"
+              wait_for_trigger:
+                - trigger: state
+                  entity_id: !input door_entities
+                  to: 'on'
+              timeout: !input arrival_run_time
 
         # Turn off switches; turn off lights, or set them to moonlight in
         # moonlight mode
