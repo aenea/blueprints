@@ -462,9 +462,13 @@ triggers:
     to: 'on'
     id: 'trip_start'
 
-  # Trigger when someone arrives
+  # Trigger when someone arrives. Not from unknown or unavailable: reloading
+  # the phone integration passes a person through unknown back to home.
   - trigger: state
     entity_id: !input arrival_entity
+    not_from:
+      - 'unavailable'
+      - 'unknown'
     to: 'home'
     id: 'arrival'
 
